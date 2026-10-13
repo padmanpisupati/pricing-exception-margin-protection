@@ -1,0 +1,22 @@
+[project]
+name = "pricing-exception-margin-protection"
+version = "0.1.0"
+description = "Governed workflow for pricing exceptions and margin protection (reference pattern, synthetic data)"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = ["pyyaml>=6.0"]
+
+[project.optional-dependencies]
+langgraph = ["langgraph>=0.2"]
+otel = ["opentelemetry-sdk>=1.20"]
+dev = ["pytest>=7.4"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,102 @@
+# Pricing-exception policy bundle (agcp-compatible format: bundle/version/actions/rules/approval_routing).
+# Precedence: DENY > REQUIRE_APPROVAL > ALLOW. Undeclared action or no matching rule => DENY (default-deny).
+bundle: pricing-exceptions
+version: 1.0.0
+actions:
+  - cpq.reprice_quote
+  - cpq.apply_discount_exception
+  - erp.place_pricing_hold
+  - cpq.propose_price_list_update
+  - erp.flag_rebill
+  - erp.flag_credit_memo
+  - case.escalate
+  - governance.rollback
+rules:
+  # --- hard limits -----------------------------------------------------------------
+  - id: PX-001
+    description: Never execute a remedy proposed with low confidence
+    effect: DENY
+    when: {action: "cpq.*", confidence: {lt: 0.6}}
+  - id: PX-002
+    description: Discount above the absolute ceiling cannot be approved by anyone
+    effect: DENY
+    when: {action: cpq.apply_discount_exception, resource.requested_discount: {gt: 0.40}}
+  - id: PX-003
+    description: Repricing may never go below the margin floor
+    effect: DENY
+    when: {action: cpq.reprice_quote, resource.new_margin_below_floor: {eq: true}}
+  - id: PX-004
+    description: Only finance or pricing desk may roll back executed pricing actions
+    effect: DENY
+    when: {action: governance.rollback, actor.role: {not_in: [finance, pricing_desk]}}
+  # --- autonomous envelope -----------------------------------------------------------
+  - id: PX-010
+    description: Reprice a quote to floor autonomously when the uplift is small
+    effect: ALLOW
+    when: {action: cpq.reprice_quote, value: {lte: 2500}}
+  - id: PX-011
+    description: Placing a protective pricing-review hold on an open order is allowed
+    effect: ALLOW
+    when: {action: erp.place_pricing_hold, value: {lte: 10000}}
+  - id: PX-012
+    description: Small rebill flags are allowed (finance still reviews downstream)
+    effect: ALLOW
+    when: {action: erp.flag_rebill, value: {lte: 1000}}
+  - id: PX-013
+    description: Small credit-memo flags are allowed
+    effect: ALLOW
+    when: {action: erp.flag_credit_memo, value: {lte: 500}}
+  - id: PX-014
+    description: Escalation to a human queue is always allowed
+    effect: ALLOW
+    when: {action: case.escalate}
+  - id: PX-015
+    description: Rollback by an authorised role
+    effect: ALLOW
+    when: {action: governance.rollback, actor.role: {in: [finance, pricing_desk]}}
+  # --- human-in-the-loop, routed by tier ---------------------------------------------
+  - id: PX-020
+    description: Large reprice needs pricing desk
+    effect: REQUIRE_APPROVAL
+    when: {action: cpq.reprice_quote, value: {gt: 2500}}
+    approval: {role: pricing_desk, min_approvers: 1, ttl_minutes: 480}
+  - id: PX-021
+    description: Discount exception within one step of authority -> sales manager
+    effect: REQUIRE_APPROVAL
+    when: {action: cpq.apply_discount_exception, resource.required_tier: {eq: sales_manager}}
+    approval: {role: sales_manager, min_approvers: 1, ttl_minutes: 240}
+  - id: PX-022
+    description: Discount exception two steps beyond authority -> pricing desk
+    effect: REQUIRE_APPROVAL
+    when: {action: cpq.apply_discount_exception, resource.required_tier: {eq: pricing_desk}}
+    approval: {role: pricing_desk, min_approvers: 1, ttl_minutes: 480}
+  - id: PX-023
+    description: Discount exception beyond pricing-desk authority -> finance
+    effect: REQUIRE_APPROVAL
+    when: {action: cpq.apply_discount_exception, resource.required_tier: {eq: finance}}
+    approval: {role: finance, min_approvers: 1, ttl_minutes: 720}
+  - id: PX-024
+    description: Price-list changes always need the pricing desk
+    effect: REQUIRE_APPROVAL
+    when: {action: cpq.propose_price_list_update}
+    approval: {role: pricing_desk, min_approvers: 1, ttl_minutes: 1440}
+  - id: PX-025
+    description: Large hold needs finance
+    effect: REQUIRE_APPROVAL
+    when: {action: erp.place_pricing_hold, value: {gt: 10000}}
+    approval: {role: finance, min_approvers: 1, ttl_minutes: 720}
+  - id: PX-026
+    description: Large rebill needs finance
+    effect: REQUIRE_APPROVAL
+    when: {action: erp.flag_rebill, value: {gt: 1000}}
+    approval: {role: finance, min_approvers: 1, ttl_minutes: 720}
+  - id: PX-027
+    description: Large credit memo needs finance
+    effect: REQUIRE_APPROVAL
+    when: {action: erp.flag_credit_memo, value: {gt: 500}}
+    approval: {role: finance, min_approvers: 1, ttl_minutes: 720}
+approval_routing:
+  roles: [sales_manager, pricing_desk, finance]   # ascending authority
+  default_ttl_minutes: 240
+  tiers:
+    - {max_value: null, role: sales_manager}       # the matched rule's role wins (strictest)
